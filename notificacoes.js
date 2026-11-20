@@ -176,6 +176,9 @@ function setupListeners() {
     (snap) => {
       snap.docChanges().forEach((change) => {
         const pedido = change.doc.data();
+        if (change.type !== 'removed' && pedido.status === 'aguardando_pgto_comissao') {
+          require('./credito-automatico').compensarCredito(db, pedido.cliente_id).catch(e => logger.error('[credito]', e.message));
+        }
         const id = String(pedido.id);
 
         if (change.type === 'removed') {
@@ -222,6 +225,9 @@ function setupListeners() {
     (snap) => {
       snap.docChanges().forEach(async (change) => {
         const cliente = change.doc.data();
+        if (change.type !== 'removed' && Number(cliente.saldo_comissao_brl) > 0) {
+          require('./credito-automatico').compensarCredito(db, cliente.id).catch(e => logger.error('[credito]', e.message));
+        }
         const id = String(cliente.id);
 
         if (change.type === 'removed') {
