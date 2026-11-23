@@ -404,6 +404,8 @@ async function processarNota(phone, nota, numeroNota) {
       cliente_nome:       clienteMatch?.nome ?? phone,
       nome_loja:          loja,
       nome_vendedor:      vendedor,
+      cotacao_dolar:      nota.cotacao_dolar,
+      cotacao_origem:     'cliente',
       foto_nota_url:      fotoNota?.url || nota.mediaUrl,
       foto_nota:          fotoNota,
       produtos,
