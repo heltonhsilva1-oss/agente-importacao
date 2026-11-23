@@ -83,6 +83,7 @@ test('mesmo lendo loja e vendedor, confirma a loja com o cliente', async () => {
   assert.match(msgs[1], /Identifiquei o vendedor como \*João\*/);
   assert.match(msgs[1], /qual é o \*nome da loja\*/);
   await texto(t, 'atn');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.equal(t.rascunhos[0].nome_loja, 'ATN'); // padronizada pelas regras de loja
   assert.equal(t.rascunhos[0].nome_vendedor, 'João');
@@ -99,6 +100,7 @@ test('não leu nem loja nem vendedor: pergunta os dois numa mensagem só', async
   assert.equal(t.rascunhos.length, 0, 'aguarda a resposta');
 
   await texto(t, 'atn - João');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.match(cliente(t.enviados).at(-1), /Anotei ✅ Nota 1: \*ATN\* · João/);
   assert.equal(t.rascunhos[0].nome_loja, 'ATN');
@@ -117,6 +119,7 @@ test('formatos aceitos quando precisa perguntar os dois', async () => {
     await foto(t);
     await esperar(() => perguntando(t) === 1);
     await texto(t, entrada);
+  await texto(t, '5,25');
     await esperar(() => t.rascunhos.length === 1);
     assert.equal(t.rascunhos[0].nome_loja, loja, entrada);
     assert.equal(t.rascunhos[0].nome_vendedor, vendedor, entrada);
@@ -129,6 +132,7 @@ test('ignora a loja lida e pede loja e vendedor quando não identificou o vended
   await esperar(() => perguntando(t) === 1);
   assert.match(cliente(t.enviados).at(-1), /Qual é o \*nome da loja\*/);
   await texto(t, 'Star Company - Carlos');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.equal(t.rascunhos[0].nome_loja, 'Star Company');
   assert.equal(t.rascunhos[0].nome_vendedor, 'Carlos');
@@ -141,6 +145,7 @@ test('leu só o vendedor: pergunta apenas a loja', async () => {
   assert.match(cliente(t.enviados).at(-1), /Identifiquei o vendedor como \*Maria\*/);
   assert.match(cliente(t.enviados).at(-1), /qual é o \*nome da loja\*/);
   await texto(t, 'atn');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.equal(t.rascunhos[0].nome_loja, 'ATN');
   assert.equal(t.rascunhos[0].nome_vendedor, 'Maria');
@@ -164,10 +169,13 @@ test('3 fotos de uma vez: confirma a loja de cada uma, na ordem, sem perder nota
   await esperar(() => perguntando(t) === 1);
   assert.match(cliente(t.enviados).at(-1), /Nota 1: identifiquei o vendedor como \*João\*/);
   await texto(t, 'atn');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 2);
   await texto(t, 'Star Company');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 3);
   await texto(t, 'atn');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 3);
 
   const msgs = cliente(t.enviados);
@@ -187,11 +195,14 @@ test('3 fotos: pergunta loja para todas e permite informar vendedor quando ele n
   assert.match(msgs[0], /Recebi 3 notas/);
   assert.match(msgs.at(-1), /Nota 1: identifiquei o vendedor como \*João\*/);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 2);
   assert.match(cliente(t.enviados).at(-1), /Nota 2: qual é o \*nome da loja\*/);
   await texto(t, 'Star Company - Maria');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 3);
   await texto(t, 'Outra');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 3);
   assert.deepEqual(t.rascunhos.map(r => r.nome_loja), ['ATN', 'Star Company', 'Outra']);
   assert.match(cliente(t.enviados).at(-1), /PRONTO/);
@@ -204,13 +215,16 @@ test('3 fotos sem dados: pergunta uma nota por vez, na ordem', async () => {
   assert.match(cliente(t.enviados).at(-1), /Nota 1: qual é o \*nome da loja\*/);
 
   await texto(t, 'atn - João');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 2);
   assert.match(cliente(t.enviados).at(-1), /Nota 2: qual é o \*nome da loja\*/);
   assert.equal(t.rascunhos.length, 1);
 
   await texto(t, 'Star Company - Maria');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 3);
   await texto(t, 'Outra - Pedro');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 3);
   assert.deepEqual(t.rascunhos.map(r => r.nome_loja), ['ATN', 'Star Company', 'Outra']);
   assert.match(cliente(t.enviados).at(-1), /PRONTO/);
@@ -226,8 +240,10 @@ test('foto nova durante uma pergunta é aceita (não é descartada)', async () =
   assert.equal(perguntando(t), 1, 'a pergunta da nota 1 continua valendo');
   assert.equal(t.conversa().dados.count, 2);
   await texto(t, 'Star Company - Maria');
+  await texto(t, '5,25');
   await esperar(() => perguntando(t) === 2);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 2);
 });
 
@@ -242,6 +258,7 @@ test('PRONTO enquanto ainda lê: confirma a loja antes de fechar', async () => {
   await esperar(() => perguntando(t) === 1);
   assert.match(cliente(t.enviados).at(-1), /qual é o \*nome da loja\*/);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => t.conversa() === null);
   assert.equal(t.rascunhos.length, 1);
   assert.match(cliente(t.enviados).at(-1), /Recebemos 1 nota nesta retirada/);
@@ -252,10 +269,12 @@ test('PRONTO depois de registrar tudo encerra com a contagem', async () => {
   await foto(t, 1);
   await esperar(() => perguntando(t) === 1);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   await foto(t, 2);
   await esperar(() => perguntando(t) === 2);
   await texto(t, 'Star Company');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 2);
   assert.ok(cliente(t.enviados).some(x => /Recebi mais uma nota ✅/.test(x)));
   await texto(t, 'PRONTO');
@@ -279,6 +298,7 @@ test('leitura sem produtos: pergunta loja/vendedor e avisa que a equipe confere'
   await foto(t);
   await esperar(() => perguntando(t) === 1);
   await texto(t, 'ATN - João');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1 && cliente(t.enviados).some(x => /não consegui ler os produtos/.test(x)));
   assert.equal(t.rascunhos[0].extracao_status, 'parcial');
 });
@@ -288,6 +308,7 @@ test('formato não suportado: pede reenvio', async () => {
   await foto(t);
   await esperar(() => perguntando(t) === 1);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => cliente(t.enviados).some(x => /reenvie em formato JPG, PNG ou PDF/.test(x)));
 });
 
@@ -316,6 +337,7 @@ test('pedido esperando etiqueta não descarta a nota enviada fora de um fluxo at
   await texto(t, 'Pronto');
   assert.equal(perguntando(t), 1, 'PRONTO não descarta a nota que precisa de confirmação');
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.equal(t.rascunhos[0].extracao_status, 'ok');
 });
@@ -329,6 +351,7 @@ test('sem menu, qualquer contato fora de etapa orienta o envio da nota', async (
   await foto(t);
   await esperar(() => perguntando(t) === 1);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.equal(t.rascunhos[0].nome_loja, 'ATN');
 });
@@ -343,16 +366,49 @@ test('PRONTO sem notas só cancela; texto solto lembra de mandar a foto', async 
   assert.equal(t.conversa(), null);
 });
 
-test('cliente some sem responder: as notas pendentes não se perdem, vão para conferência', async () => {
+test('cliente some: mantém notas incompletas sem liberar para conferência', async () => {
   const t = montar({ extracao: NADA, idadeConversaMs: 20 * 60 * 1000 });
   await Promise.all([foto(t, 1), foto(t, 2)]);
   await esperar(() => perguntando(t) === 1);
-  t.enviados.length = 0;
-  await texto(t, 'oi'); // 20 minutos depois: a conversa expirou
+  await texto(t, 'ATN');
+  await texto(t, 'menu');
+  assert.equal(t.rascunhos.length, 0);
+  assert.equal(t.conversa().dados.pendentes.length, 2);
+  assert.equal(t.conversa().dados.pendentes[0].fase, 'aguardando_cotacao');
+  await texto(t, '5,25');
+  await esperar(() => t.rascunhos.length === 1);
+  assert.equal(t.rascunhos[0].cotacao_dolar, 5.25);
+});
+
+test('cotação obrigatória rejeita encerramento e valores inválidos', async () => {
+  const t = montar({ extracao: LEU_TUDO });
+  await foto(t);
+  await esperar(() => perguntando(t) === 1);
+  await texto(t, 'ATN');
+  for (const valor of ['NÃO SEI', 'PRONTO', '0', '-5', '5,2,5', 'Infinity', '5 reais']) {
+    await texto(t, valor);
+    assert.equal(t.rascunhos.length, 0, valor);
+    assert.equal(t.conversa().dados.pendentes[0].fase, 'aguardando_cotacao');
+    assert.match(cliente(t.enviados).at(-1), /cotação é obrigatória/);
+  }
+  await texto(t, 'R$ 5,25');
+  await esperar(() => t.rascunhos.length === 1);
+  assert.equal(t.rascunhos[0].cotacao_dolar, 5.25);
+  assert.equal(t.rascunhos[0].cotacao_origem, 'cliente');
+});
+
+test('cada nota mantém sua cotação mesmo recebendo fotos durante a pergunta', async () => {
+  const t = montar({ extracao: LEU_TUDO });
+  await foto(t, 1);
+  await esperar(() => perguntando(t) === 1);
+  await texto(t, 'ATN');
+  await foto(t, 2);
+  await texto(t, '5.1234');
+  await esperar(() => perguntando(t) === 2);
+  await texto(t, 'ATN');
+  await texto(t, '6,10');
   await esperar(() => t.rascunhos.length === 2);
-  assert.deepEqual(t.rascunhos.map(r => r.nome_loja), ['', '']);
-  assert.ok(cliente(t.enviados).some(x => /nossa equipe vai conferir/.test(x)));
-  assert.ok(t.enviados.some(([p, x]) => p === OPERADOR && /não informada/.test(x)));
+  assert.deepEqual(t.rascunhos.map(r => r.cotacao_dolar), [5.1234, 6.1]);
 });
 
 // ── cumprimento ──────────────────────────────────────────────────────────────
@@ -373,6 +429,7 @@ test('depois do "oi", a foto da nota funciona normalmente', async () => {
   await foto(t);
   await esperar(() => perguntando(t) === 1);
   await texto(t, 'ATN');
+  await texto(t, '5,25');
   await esperar(() => t.rascunhos.length === 1);
   assert.equal(t.rascunhos[0].nome_loja, 'ATN');
 });

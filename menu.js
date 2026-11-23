@@ -331,7 +331,8 @@ async function iniciarFlow1(phone) {
 // cliente, uma nota por vez. Estado único: flow1_notas, com
 //   dados = { count, pendentes: [{ n, mediaUrl, mimeType, rawContent, loja, vendedor, fase }],
 //             resumo: [{ n, loja, vendedor }], perguntando: n|null, finalizar: bool }
-// fase: 'lendo' | 'aguardando_info'. Notas já registradas saem de `pendentes`.
+// fase: 'lendo' | 'aguardando_info' | 'aguardando_cotacao'.
+// Notas só saem de `pendentes` depois de receber a cotação obrigatória.
 
 const ATRASO_CONFIRMACAO_MS = Number(process.env.NOTAS_CONFIRMACAO_MS ?? 3000);
 
@@ -472,6 +473,7 @@ async function descarregarConfirmacao(phone) {
 // ── perguntas e resumos ──────────────────────────────────────────────────────
 
 function perguntaFaltante(nota, numerar) {
+  if (nota.fase === 'aguardando_cotacao') return `Qual foi a cotação do dólar paga na *nota ${nota.n} da loja ${nota.loja}*? Informe o valor em reais por dólar. Exemplo: *5,25*.`;
   const frase = txt => (numerar ? `Nota ${nota.n}: ${txt}` : txt[0].toUpperCase() + txt.slice(1));
   if (!nota.loja && !nota.vendedor) {
     return `${frase('qual é o *nome da loja*?')}\nSe souber o vendedor, pode mandar junto. Por exemplo: *ATN - João*`;
@@ -480,7 +482,7 @@ function perguntaFaltante(nota, numerar) {
   return frase(`li a loja *${nota.loja}*, mas não consegui ler o *vendedor*. Qual é o nome do vendedor?`);
 }
 
-const linhaNota = r => `Nota ${r.n}: *${r.loja}*${r.vendedor ? ` · ${r.vendedor}` : ''}`;
+const linhaNota = r => `Nota ${r.n}: *${r.loja}*${r.vendedor ? ` · ${r.vendedor}` : ''}${r.cotacao_dolar ? ` · Dólar R$ ${String(r.cotacao_dolar).replace('.', ',')}` : ''}`;
 const MSG_MAIS_NOTAS = 'Tem mais notas? Envie a foto. Quando terminar, responda *PRONTO*.';
 
 function mensagemFinal(count) {
@@ -495,7 +497,7 @@ async function avancar(phone, dados) {
     return;
   }
 
-  const haPergunta = dados.perguntando != null || dados.pendentes.some(p => p.fase === 'aguardando_info');
+  const haPergunta = dados.perguntando != null || dados.pendentes.some(p => p.fase.startsWith('aguardando_'));
 
   if (dados.resumo.length) {
     const k = dados.resumo.length;
@@ -509,7 +511,7 @@ async function avancar(phone, dados) {
   }
 
   if (dados.perguntando == null) {
-    const proxima = dados.pendentes.find(p => p.fase === 'aguardando_info');
+    const proxima = dados.pendentes.find(p => p.fase.startsWith('aguardando_'));
     if (proxima) {
       dados.perguntando = proxima.n;
       const pergunta = perguntaFaltante(proxima, dados.count > 1);
@@ -557,13 +559,13 @@ function lerNota(phone, n, { mediaUrl, mimeType, rawContent }) {
 // Toda foto vira uma nota: numera, confirma (agrupado) e lê em paralelo.
 function receberNotaPorFoto(phone, { mediaUrl, mimeType, rawContent }) {
   return emFila(phone, async () => {
+    const conv = await getConversa(phone);
     const janela = await janelaDeNotasAgora();
     if (!janela.aceita) {
-      await clearConversa(phone);
+      if (!conv?.dados?.pendentes?.length) await clearConversa(phone);
       await sendText(phone, janela.mensagem, true);
       return;
     }
-    const conv = await getConversa(phone);
     const dados = normalizarDadosNotas(conv?.estado?.startsWith('flow1_') ? conv.dados : null);
     const n = dados.count + 1;
     dados.count = n;
@@ -593,6 +595,23 @@ async function tratarTextoNotas(phone, body) {
     if (!nota) { dados.perguntando = null; await avancar(phone, dados); return; }
 
     const pergunta = perguntaFaltante(nota, dados.count > 1);
+    if (nota.fase === 'aguardando_cotacao') {
+      const valor = String(body || '').trim().replace(/^R\$\s*/i, '');
+      const cotacao = /^\d+(?:[.,]\d{1,4})?$/.test(valor) ? Number(valor.replace(',', '.')) : NaN;
+      if (!Number.isFinite(cotacao) || cotacao <= 0) {
+        await sendText(phone, `A cotação é obrigatória para concluir esta nota. Informe um número maior que zero, como *5,25*.\n${pergunta}`, true);
+        return;
+      }
+      nota.cotacao_dolar = cotacao;
+      const chave = chaveLeitura(phone, nota.n);
+      processarNota(phone, { ...nota, leitura: leituras.get(chave) }, nota.n);
+      leituras.delete(chave);
+      dados.pendentes = dados.pendentes.filter(p => p.n !== nota.n);
+      dados.resumo.push({ n: nota.n, loja: nota.loja, vendedor: nota.vendedor, cotacao_dolar: cotacao });
+      dados.perguntando = null;
+      await avancar(phone, dados);
+      return;
+    }
     let loja = nota.loja;
     let vendedor = nota.vendedor;
     if (terminou && resposta.length <= 8) {
@@ -609,11 +628,9 @@ async function tratarTextoNotas(phone, body) {
 
     const configuracoes = await getConfiguracoes();
     const lojaFinal = padronizarNomeLoja(loja, configuracoes.lojasPadronizadas);
-    const chave = chaveLeitura(phone, nota.n);
-    processarNota(phone, { ...nota, loja: lojaFinal, vendedor, leitura: leituras.get(chave) }, nota.n);
-    leituras.delete(chave);
-    dados.pendentes = dados.pendentes.filter(p => p.n !== nota.n);
-    dados.resumo.push({ n: nota.n, loja: lojaFinal, vendedor });
+    nota.loja = lojaFinal;
+    nota.vendedor = vendedor;
+    nota.fase = 'aguardando_cotacao';
     dados.perguntando = null;
     await avancar(phone, dados);
     return;
@@ -658,21 +675,6 @@ async function handleFlow1(phone, estado, body, mediaUrl, mimeType, rawContent =
     return;
   }
   await emFila(phone, () => tratarTextoNotas(phone, body));
-}
-
-// Conversa de notas parada (cliente sumiu): nenhuma nota pode se perder. As
-// que ainda estavam pendentes vão para conferência com o que se sabe.
-async function registrarPendentesExpirados(phone, conv) {
-  const dados = normalizarDadosNotas(conv.dados);
-  if (!dados.pendentes.length) return;
-  for (const nota of dados.pendentes) {
-    const chave = chaveLeitura(phone, nota.n);
-    processarNota(phone, { ...nota, leitura: leituras.get(chave) }, nota.n);
-    leituras.delete(chave);
-  }
-  await sendText(phone,
-    `Registrei ${dados.pendentes.length === 1 ? 'a nota' : 'as notas'} que faltavam. Alguns dados (loja/vendedor) ficaram em aberto, então nossa equipe vai conferir.`,
-    true);
 }
 
 // ── flow 2: ver status (direto, sem CPF) ──────────────────────────────────────
@@ -1191,9 +1193,9 @@ async function handleMessage(phone, tipo, body, mediaUrl, mimeType, rawContent =
   // Timeout — reinicia fluxos ativos; uma espera antiga por etiqueta não pode
   // capturar como etiqueta a nota fiscal enviada dias depois.
   const conv = await getConversa(normalPhone);
-  if (conv && estadoExpiraPorInatividade(conv.estado) && isTimedOut(conv)) {
+  const notasIncompletas = conv?.estado === 'flow1_notas' && conv.dados?.pendentes?.length > 0;
+  if (conv && !notasIncompletas && estadoExpiraPorInatividade(conv.estado) && isTimedOut(conv)) {
     // Cliente mandou fotos e sumiu antes de responder: a nota não pode se perder.
-    if (conv.estado === 'flow1_notas') await registrarPendentesExpirados(normalPhone, conv);
     await send(normalPhone, 'Informe que a sessão expirou e vai reiniciar.',
       {}, 'Sua sessão expirou. Vou reiniciar o atendimento.');
     await clearConversa(normalPhone);
@@ -1204,7 +1206,7 @@ async function handleMessage(phone, tipo, body, mediaUrl, mimeType, rawContent =
   const bodyNorm = (body || '').trim();
 
   // O menu de opções foi removido. "menu" agora leva direto ao envio de notas.
-  if (bodyNorm.toLowerCase() === 'menu') {
+  if (bodyNorm.toLowerCase() === 'menu' && !notasIncompletas) {
     saveUserMsg(normalPhone, bodyNorm);
     await iniciarFlow1(normalPhone);
     return;
