@@ -215,7 +215,7 @@ function regraDaCategoria(tabela, categoriaId, valorBrl, qtdAcumulada) {
 //   tabela           tabela vigente (padrão: free_v1)
 function calcularItemFree({
   categoriaId, valorUnitarioBrl: valorBrl, quantidade, quantidadeAcumulada, cotacao = null,
-  tabela = TABELA_FREE_PADRAO,
+  tabela = TABELA_FREE_PADRAO, travessiaUnitaria = null,
 }) {
   const qtd = Number(quantidade) || 0;
   const regra = regraDaCategoria(tabela, categoriaId, valorBrl, quantidadeAcumulada ?? qtd);
@@ -229,7 +229,12 @@ function calcularItemFree({
     : cents(regra.valor_fixo);
   const finalCents = Math.max(calculadaCents, cents(minimo));
   const minimoAplicado = finalCents > calculadaCents;
-  const travUnitCents = cents(tabela.travessia_unitaria);
+  const travessiaInformada = Number(travessiaUnitaria);
+  const travUnitCents = cents(
+    travessiaUnitaria !== null && travessiaUnitaria !== '' && Number.isFinite(travessiaInformada) && travessiaInformada >= 0
+      ? travessiaInformada
+      : tabela.travessia_unitaria
+  );
 
   return {
     tipo_cliente_aplicado: 'free',
@@ -333,6 +338,7 @@ function calcularPedidoFree({ produtos = [], cotacao, outrosPedidosDaViagem = []
       quantidadeAcumulada: acumulada,
       cotacao,
       tabela,
+      travessiaUnitaria: pr.taxa_travessia_free_unitaria,
     });
   });
 
@@ -364,7 +370,7 @@ function snapshotPedidoFree(pedido, {
   }
   const produtos = (pedido.produtos || []).map((pr, i) => ({
     ...pr,
-    taxa_travessia_unitaria: tabela.travessia_unitaria,
+    taxa_travessia_unitaria: calc.itens[i].travessia_unitaria_brl,
     comissao_calculada_brl: calc.itens[i].total_comissao_brl,
     total_travessia_item_brl: calc.itens[i].total_travessia_brl,
     taxa_snapshot: calc.itens[i],

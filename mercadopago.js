@@ -361,16 +361,17 @@ async function processOrderWebhook(orderId) {
     }
     return { paid: false };
   }
-  if (charge.status === 'pago') return { paid: true, duplicate: true };
-
   if (charge.tipo === 'mensalidade_vip') {
+    const jaEstavaPago = charge.status === 'pago';
     const paidDate = chaveDataSaoPaulo();
     const clienteRef = getFirestore().collection('clientes').doc(String(charge.cliente_doc_id));
-    const clienteAntes = await clienteRef.get();
     await getFirestore().runTransaction(async tx => {
       const freshCharge = await tx.get(chargeRef);
       if (freshCharge.data()?.status === 'pago') return;
-      tx.set(chargeRef, { status: 'pago', pago_em: Timestamp.now(), atualizado_em: Timestamp.now() }, { merge: true });
+      tx.set(chargeRef, {
+        status: 'pago', pago_em: Timestamp.now(), atualizado_em: Timestamp.now(),
+        vip_reinclusao_status: 'pendente',
+      }, { merge: true });
       tx.set(clienteRef, {
         status_mensalidade: 'paga', data_pagamento_mensalidade: paidDate,
         mensalidade_competencia_paga: charge.competencia, mensalidade_charge_id: chargeRef.id,
@@ -380,18 +381,32 @@ async function processOrderWebhook(orderId) {
     const phone = String(charge.cliente_phone || '').replace(/\D/g, '');
     try {
       const { updateGroupParticipants } = require('./uazapi');
+      const clienteAtual = await clienteRef.get();
       await reincluirVipPago({
-        db: getFirestore(), clienteRef, cliente: clienteAntes.data() || {}, phone,
+        db: getFirestore(), clienteRef, cliente: clienteAtual.data() || {}, phone,
         adicionarAoGrupo: updateGroupParticipants, extras: { reincluido_grupo_vip_em: Timestamp.now() },
       });
+      await chargeRef.set({
+        vip_reinclusao_status: 'concluida', vip_reincluido_em: Timestamp.now(),
+        vip_reinclusao_ultimo_erro: FieldValue.delete(), atualizado_em: Timestamp.now(),
+      }, { merge: true });
     } catch (error) {
       logger.error('[mercadopago] Pagamento confirmado, mas reinclusão no VIP falhou:', error.message);
-      await sendText(process.env.OPERATOR_PHONE || '5511995715042',
-        `Pagamento VIP de ${charge.cliente_nome} confirmado, mas a reinclusão no grupo falhou: ${error.message}`, true);
+      await chargeRef.set({
+        vip_reinclusao_status: 'pendente',
+        vip_reinclusao_ultimo_erro: String(error.message || error).slice(0, 400),
+        atualizado_em: Timestamp.now(),
+      }, { merge: true });
+      if (charge.vip_reinclusao_status !== 'pendente') {
+        await sendText(process.env.OPERATOR_PHONE || '5511995715042',
+          `Pagamento VIP de ${charge.cliente_nome} confirmado, mas a reinclusão no grupo falhou: ${error.message}. O bot continuará tentando automaticamente.`, true);
+      }
     }
-    if (phone) await sendText(phone, `Pagamento da mensalidade VIP de *${charge.competencia}* confirmado automaticamente. Obrigado!`, true);
-    return { paid: true, tipo: 'mensalidade_vip' };
+    if (!jaEstavaPago && phone) await sendText(phone, `Pagamento da mensalidade VIP de *${charge.competencia}* confirmado automaticamente. Obrigado!`, true);
+    return { paid: true, tipo: 'mensalidade_vip', duplicate: jaEstavaPago };
   }
+
+  if (charge.status === 'pago') return { paid: true, duplicate: true };
 
   if (Array.isArray(charge.itens) && charge.itens.length) return confirmarGrupo(chargeRef);
 
@@ -427,14 +442,22 @@ async function refreshPendingCharge(chargeSnap, { processOrder = processOrderWeb
 async function reconcilePendingPixCharges({ loadPending, processOrder = processOrderWebhook, now = Date.now() } = {}) {
   const charges = loadPending
     ? await loadPending()
-    : (await getFirestore().collection('cobrancas_pix')
-      .where('status', '==', 'pendente').limit(50).get()).docs.map(doc => doc.data());
+    : await (async () => {
+      const [pendingSnap, vipRetrySnap] = await Promise.all([
+        getFirestore().collection('cobrancas_pix').where('status', '==', 'pendente').limit(50).get(),
+        getFirestore().collection('cobrancas_pix').where('vip_reinclusao_status', '==', 'pendente').limit(50).get(),
+      ]);
+      const unique = new Map();
+      for (const doc of [...pendingSnap.docs, ...vipRetrySnap.docs]) unique.set(doc.id, doc.data());
+      return [...unique.values()];
+    })();
 
   let checked = 0;
   let paid = 0;
   for (const charge of charges) {
     const expiresAt = timestampMillis(charge.expira_em);
-    if (!charge.provider_order_id || (!charge.itens?.length && expiresAt && expiresAt <= now)) continue;
+    const retryVip = charge.vip_reinclusao_status === 'pendente';
+    if (!charge.provider_order_id || (!retryVip && !charge.itens?.length && expiresAt && expiresAt <= now)) continue;
     checked += 1;
     try {
       const result = await processOrder(charge.provider_order_id);

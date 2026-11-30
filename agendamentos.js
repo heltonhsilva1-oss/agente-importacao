@@ -150,11 +150,11 @@ function mensagemMensalidadeVip(c, diffDias, valor, numeroAviso = null) {
   if (diffDias === 3) return `Olá ${c.nome}! Sua mensalidade VIP vence em 3 dias${valorTexto}.\n\nResponda *PAGAR* para receber os dados de pagamento ou *SAIR* se não quiser continuar no grupo VIP.`;
   if (diffDias === 0) return `Olá ${c.nome}! Sua mensalidade VIP vence hoje${valorTexto}.\n\nResponda *PAGAR* para receber os dados de pagamento ou *SAIR* se não quiser continuar no grupo VIP.`;
   const vencimento = c.data_vencimento_mensalidade ? ` venceu no dia *${c.data_vencimento_mensalidade}*` : ' está vencida';
-  const ciclo = numeroAviso ? `\nEste é o aviso *${numeroAviso} de 5* do ciclo iniciado hoje.` : '';
+  const ciclo = numeroAviso ? `\nEste é o aviso *${numeroAviso} de 2* do ciclo iniciado hoje.` : '';
   return `Olá ${c.nome}! Sua mensalidade VIP${vencimento}${valorTexto}.${ciclo}\n\nResponda *PAGAR* para regularizar ou *SAIR* se não quiser continuar no grupo VIP.`;
 }
 
-// ── Aviso VIP: 3 dias antes, no vencimento e nos 5 dias seguintes ─────────
+// ── Aviso VIP: 3 dias antes, no vencimento e nos 2 dias seguintes ─────────
 async function jobAvisoVip() {
   logger.info('[agend] Aviso de VIP vencendo/vencida');
   const db = getFirestore();
@@ -183,7 +183,7 @@ async function jobAvisoVip() {
         const ciclo = cicloSnap.exists ? cicloSnap.data() : {};
         if (ciclo.status === 'removido' || ciclo.ultima_data_aviso === dataHoje) return null;
         const enviados = Number(ciclo.avisos_enviados || 0);
-        if (enviados >= 5) return 6; // tenta novamente a remoção que falhou
+        if (enviados >= 2) return 3; // tenta novamente a remoção que falhou
         tx.set(cicloRef, {
           cliente_doc_id: doc.id, cliente_id: c.id ?? doc.id, competencia,
           iniciado_em: ciclo.iniciado_em || new Date(), ultima_data_aviso: dataHoje,
@@ -192,7 +192,7 @@ async function jobAvisoVip() {
         return enviados + 1;
       });
       if (numeroAviso === null) continue;
-      if (numeroAviso > 5) {
+      if (numeroAviso > 2) {
         await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje });
         continue;
       }
@@ -211,12 +211,12 @@ async function jobAvisoVip() {
       await avisoRef.update({ status: 'enviado', enviado_em: new Date(), formato: 'ciclo_v2', numero_aviso: numeroAviso });
       logger.info(`[agend] Aviso VIP (${numeroAviso || diffDias}) → ${c.nome}`);
 
-      // Depois do quinto dia, consulta o Mercado Pago uma última vez antes de
+      // Depois do segundo dia, consulta o Mercado Pago uma última vez antes de
       // retirar. Assim um webhook atrasado nunca causa remoção indevida.
-      if (numeroAviso === 5) await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje });
+      if (numeroAviso === 2) await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje });
     } catch (error) {
       await avisoRef.delete().catch(() => {});
-      if (cicloRef && numeroAviso >= 1 && numeroAviso <= 5) {
+      if (cicloRef && numeroAviso >= 1 && numeroAviso <= 2) {
         await db.runTransaction(async tx => {
           const snapCiclo = await tx.get(cicloRef);
           const ciclo = snapCiclo.data();
@@ -254,7 +254,7 @@ async function jobCorrigirAvisosVipHoje() {
     const numero = Number(cicloSnap.data()?.avisos_enviados || 1);
     await sendText(phone,
       `Correção da mensagem anterior: sua mensalidade venceu no dia *${c.data_vencimento_mensalidade}*. ` +
-      `Hoje iniciamos o aviso *${numero} de 5*. Desconsidere a quantidade de dias informada anteriormente.`, true);
+      `Hoje iniciamos o aviso *${numero} de 2*. Desconsidere a quantidade de dias informada anteriormente.`, true);
     await avisoDoc.ref.set({ correcao_vencimento_enviada: true, correcao_enviada_em: new Date() }, { merge: true });
     corrigidos += 1;
   }
@@ -294,8 +294,8 @@ async function removerVipInadimplente({ db, doc, cliente, phone, dataHoje }) {
     cliente_doc_id: doc.id, cliente_id: cliente.id ?? doc.id, cliente_nome: cliente.nome || '',
     telefone: phone, tipo: 'remocao_inadimplencia', competencia, criado_em: new Date(),
   });
-  await sendText(phone, 'Como a mensalidade permaneceu em aberto por 5 dias, sua participação no grupo VIP foi encerrada. Se quiser retornar, responda *PAGAR*.', true);
-  await sendText(OPERATOR_PHONE, `🚪 ${cliente.nome} (${phone}) foi removido automaticamente do Grupo VIP após 5 dias sem pagamento.`, true);
+  await sendText(phone, 'Como a mensalidade permaneceu em aberto por 2 dias, sua participação no grupo VIP foi encerrada. Se quiser retornar, responda *PAGAR*.', true);
+  await sendText(OPERATOR_PHONE, `🚪 ${cliente.nome} (${phone}) foi removido automaticamente do Grupo VIP após 2 dias sem pagamento.`, true);
 }
 
 // ── Reenvio dos avisos de viagem iniciada (Free) que falharam ────────────────

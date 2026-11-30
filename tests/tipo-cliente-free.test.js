@@ -9,9 +9,9 @@ const {
 const { statusMensalidadeEfetivo } = require('../mensalidade');
 const { enviarAvisosViagemFree, reenviarFalhasViagemFree } = require('../aviso-viagem-free');
 const { montarPrevia, aplicarMigracao, alterarTipoCliente } = require('../migracao-tipo-cliente');
-const { aplicarTotaisConfiaveis } = require('../financeiro-free');
+const { totaisFreeConfiaveis, aplicarTotaisConfiaveis } = require('../financeiro-free');
 const { getCobrancaPendente } = require('../pagamentos');
-const { snapshotPedidoFree } = require('../tabela-free');
+const { snapshotPedidoFree, TABELA_FREE_PADRAO } = require('../tabela-free');
 const { registrarTabelaFree } = require('../tabelas-free-store');
 
 const silencio = { logger: { info() {}, warn() {}, error() {} } };
@@ -324,4 +324,17 @@ test('backend aceita pedido de promoção (tabela editada) e barra valor adulter
   const semSnapshot = structuredClone(promo);
   delete semSnapshot.produtos[0].taxa_snapshot;
   assert.equal(getCobrancaPendente(semSnapshot), null);
+});
+
+test('backend aceita exceção auditável de travessia Free por item', () => {
+  const tabela = { ...TABELA_FREE_PADRAO, versao: 'free_teste_travessia' };
+  const pedido = snapshotPedidoFree({
+    id: 4, cliente_id: 1, viagem_id: 7, cotacao_dolar: 5,
+    produtos: [{
+      descricao: 'Perfume', categoria_free: 'perfume_cosmetico', quantidade: 2,
+      valor_unitario_usd: 20, taxa_travessia_free_unitaria: 7.5,
+    }],
+  }, { tabela });
+  const totais = totaisFreeConfiaveis(pedido, versao => versao === tabela.versao ? tabela : null);
+  assert.deepEqual(totais, { ok: true, comissao: 40, travessia: 15 });
 });

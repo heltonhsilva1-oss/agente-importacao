@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
+const { readFileSync } = require('node:fs');
 
 const {
   verifyWebhookSignature,
@@ -101,6 +102,15 @@ test('continua reconhecendo external_reference do formato anterior', () => {
 test('gera uma cobrança VIP determinística por cliente e competência', () => {
   assert.equal(vipChargeId('cliente/38', '2026-10'), 'vip_cliente_38_2026-10');
   assert.equal(vipChargeId('cliente/38', '2026-11'), 'vip_cliente_38_2026-11');
+});
+
+test('pagamento VIP já confirmado continua tentando a reinclusão pendente', () => {
+  const source = readFileSync(require.resolve('../mercadopago'), 'utf8');
+  const blocoVip = source.indexOf("if (charge.tipo === 'mensalidade_vip')");
+  const retornoDuplicado = source.indexOf("if (charge.status === 'pago') return", blocoVip);
+  assert.ok(blocoVip >= 0 && retornoDuplicado > blocoVip, 'mensalidade VIP deve ser tratada antes do retorno duplicado');
+  assert.match(source, /vip_reinclusao_status: 'pendente'/);
+  assert.match(source, /where\('vip_reinclusao_status', '==', 'pendente'\)/);
 });
 
 test('consulta diretamente a order quando a cobrança ainda está pendente', async () => {

@@ -40,7 +40,11 @@ function totaisFreeConfiaveis(pedido, buscarTabela = getTabelaFreePorVersao) {
       quantidadeAcumulada: considerada,
       cotacao: pedido.cotacao_dolar,
       tabela,
+      travessiaUnitaria: pr.taxa_travessia_free_unitaria,
     });
+    if (cents(canonico.travessia_unitaria_brl) !== cents(snap.travessia_unitaria_brl)) {
+      return { ok: false, motivo: 'travessia_snapshot_divergente' };
+    }
     comissao += cents(canonico.total_comissao_brl);
     travessia += cents(canonico.total_travessia_brl);
   }

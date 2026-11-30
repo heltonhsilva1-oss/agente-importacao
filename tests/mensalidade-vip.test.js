@@ -9,14 +9,14 @@ const {
 const { mensagemMensalidadeVip } = require('../agendamentos');
 const { readFileSync } = require('node:fs');
 
-test('cobra durante os cinco dias posteriores ao vencimento com PAGAR e SAIR', () => {
-  for (const atraso of [-1, -2, -3, -4, -5]) {
+test('cobra durante os dois dias posteriores ao vencimento com PAGAR e SAIR', () => {
+  for (const atraso of [-1, -2]) {
     const mensagem = mensagemMensalidadeVip({ nome: 'Cliente', data_vencimento_mensalidade: 12 }, atraso, 50, Math.abs(atraso));
     assert.match(mensagem, /PAGAR/);
     assert.match(mensagem, /SAIR/);
     assert.match(mensagem, /R\$\s*50,00/);
     assert.match(mensagem, /venceu no dia \*12\*/);
-    assert.match(mensagem, new RegExp(`aviso \\*${Math.abs(atraso)} de 5\\*`));
+    assert.match(mensagem, new RegExp(`aviso \\*${Math.abs(atraso)} de 2\\*`));
     assert.doesNotMatch(mensagem, /vencida há/);
   }
 });
@@ -58,11 +58,11 @@ test('vencimento 31 é ajustado ao último dia de mês curto', () => {
   assert.equal(diasParaVencimento(31, { year: 2026, month: 2, day: 28 }), 0);
 });
 
-test('vencidos antigos iniciam um ciclo persistente de cinco avisos', () => {
+test('vencidos antigos iniciam um ciclo persistente de dois avisos', () => {
   const source = readFileSync(require.resolve('../agendamentos'), 'utf8');
   assert.match(source, /ciclos_mensalidade_vip/);
   assert.match(source, /avisos_enviados/);
-  assert.match(source, /numeroAviso === 5/);
+  assert.match(source, /numeroAviso === 2/);
   assert.match(source, /setTimeout\(\(\) => r\(jobAvisoVip\), 5000\)/);
 });
 

@@ -285,7 +285,7 @@ function setupAdminNotas(app) {
             const pedidoDoc = await pedidoRef.get();
             if (pedidoDoc.exists) {
               const pedido = pedidoDoc.data();
-              const nota = { ...foto, loja: rascunho.nome_loja || pedido.nome_loja || '' };
+              const nota = { ...foto, loja: rascunho.nome_loja || pedido.nome_loja || '', criado_em: rascunho.criado_em || null };
               const existentes = pedido.fotos_notas?.length ? pedido.fotos_notas : [];
               if (!existentes.some(item => item.path === nota.path)) {
                 await pedidoRef.update({
