@@ -95,8 +95,6 @@ async function showMenu(phone) {
 // Extrai ano/mês/dia/hora/minuto/dia-da-semana no horário de Brasília, sem
 // depender do fuso do servidor onde o Node roda (Railway costuma rodar em UTC).
 function componentesSaoPaulo(instante = new Date()) {
-  const data = instante instanceof Date ? instante : new Date(instante);
-  if (Number.isNaN(data.getTime())) return null;
   const fmt = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Sao_Paulo',
     weekday: 'short',
@@ -104,7 +102,7 @@ function componentesSaoPaulo(instante = new Date()) {
     hour: '2-digit', minute: '2-digit',
     hour12: false,
   });
-  const partes = Object.fromEntries(fmt.formatToParts(data).map(p => [p.type, p.value]));
+  const partes = Object.fromEntries(fmt.formatToParts(instante).map(p => [p.type, p.value]));
   const DIAS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   return {
     year: Number(partes.year),
@@ -121,8 +119,7 @@ function componentesSaoPaulo(instante = new Date()) {
 // 2019, então o offset -03:00 é fixo o ano todo.
 function instanteSaoPaulo(year, month, day, hour, minute) {
   const pad = n => String(n).padStart(2, '0');
-  const data = new Date(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:00-03:00`);
-  return Number.isNaN(data.getTime()) ? null : data;
+  return new Date(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:00-03:00`);
 }
 
 // Calcula o instante do último corte (dia + hora configurados, em horário de
@@ -134,7 +131,6 @@ function calcUltimoCorte(horarioCorte, diaCorte, instanteAgora = new Date()) {
   const diaAlvo = Number.isInteger(diaCorte) ? diaCorte : 5;
 
   const agora = componentesSaoPaulo(instanteAgora);
-  if (!agora) return null;
   const diasAtras = (agora.weekday - diaAlvo + 7) % 7;
 
   // Rola a data (ano/mês/dia) `diasAtras` dias para trás, em UTC puro — sem
@@ -190,14 +186,13 @@ function calcCorteDaViagem(viagem, horarioCorte, diaCorte) {
   const diasAtras = (retornoUtc.getUTCDay() - diaAlvo + 7) % 7;
   retornoUtc.setUTCDate(retornoUtc.getUTCDate() - diasAtras);
 
-  const corte = instanteSaoPaulo(
+  return instanteSaoPaulo(
     retornoUtc.getUTCFullYear(),
     retornoUtc.getUTCMonth() + 1,
     retornoUtc.getUTCDate(),
     hC,
     mC,
   );
-  return corte;
 }
 
 // ── janela de notas da viagem ────────────────────────────────────────────────
@@ -240,13 +235,11 @@ function viagemAceitaNotas(viagem, cfg, instanteAgora = new Date()) {
 function fimDoDiaDeRetorno(viagem) {
   const dr = partesData(viagem?.data_retorno);
   if (!dr) return null;
-  const fim = instanteSaoPaulo(dr.y, dr.m, dr.d, 23, 59);
-  return fim ? new Date(fim.getTime() + 59 * 1000) : null;
+  return new Date(instanteSaoPaulo(dr.y, dr.m, dr.d, 23, 59).getTime() + 59 * 1000);
 }
 
 function formatarDataHora(instante) {
   const p = componentesSaoPaulo(instante);
-  if (!p) return 'data inválida';
   const dois = n => String(n).padStart(2, '0');
   return `${dois(p.day)}/${dois(p.month)} às ${dois(p.hour)}:${dois(p.minute)}`;
 }
@@ -381,13 +374,7 @@ const chaveLeitura = (phone, n) => `${phone}:${n}`;
 // Cria o rascunho para o operador conferir. Nunca lança: roda "solto".
 async function processarNota(phone, nota, numeroNota) {
   try {
-    let resultado;
-    try {
-      resultado = await (nota.leitura || extrairProdutosNota(nota.mediaUrl, nota.mimeType, nota.rawContent));
-    } catch (erroLeitura) {
-      logger.error('[menu] falha na leitura automática; nota será salva para revisão manual:', erroLeitura.message);
-      resultado = { erro: 'erro_extracao', produtos: [] };
-    }
+    const resultado = await (nota.leitura || extrairProdutosNota(nota.mediaUrl, nota.mimeType, nota.rawContent));
     // resultado: { produtos } | { erro: 'url_expirada'|'formato_nao_suportado'|... } | null
     const erroTipo       = resultado?.erro ?? null;
     const produtos       = resultado?.produtos ?? [];

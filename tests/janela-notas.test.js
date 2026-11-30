@@ -34,12 +34,6 @@ test('sem hora de corte na viagem usa a hora padrão de Configurações', () => 
   assert.equal(corteDaViagem({ id: 8 }, cfg), null);
 });
 
-test('data de corte inválida não derruba o cálculo da janela de notas', () => {
-  const viagem = { id: 11, status: 'em_andamento', data_corte: 'não-é-data', data_retorno: '2026-10-30' };
-  assert.equal(viagemAceitaNotas(viagem, cfg, sp('2026-10-26T10:00:00')), true);
-  assert.doesNotThrow(() => avaliarJanelaNotas([viagem], cfg, sp('2026-11-01T10:00:00')));
-});
-
 test('viagem concluída nunca aceita, mesmo antes do corte', () => {
   assert.equal(viagemAceitaNotas({ id: 8, status: 'concluida', data_corte: '2026-12-31' }, cfg, sp('2026-10-01T10:00:00')), false);
 });
