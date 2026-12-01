@@ -33,9 +33,14 @@ function statusMensalidadeEfetivo(cliente, hoje = hojeSaoPauloYMD()) {
   const dia = parseInt(cliente?.data_vencimento_mensalidade, 10);
   if (isNaN(dia)) return cliente?.status_mensalidade || 'pendente';
 
-  if (cliente?.status_mensalidade === 'paga' && cliente.data_pagamento_mensalidade) {
-    const [py, pm] = String(cliente.data_pagamento_mensalidade).split('-').map(Number);
-    if (py === hoje.year && pm === hoje.month) return 'paga';
+  if (cliente?.status_mensalidade === 'paga') {
+    // A competência identifica o vencimento quitado, inclusive pagamento
+    // antecipado no mês anterior. Data do pagamento é fallback legado.
+    const competencia = String(cliente.mensalidade_competencia_paga || '');
+    const referencia = /^\d{4}-(0[1-9]|1[0-2])$/.test(competencia)
+      ? competencia : String(cliente.data_pagamento_mensalidade || '').slice(0, 7);
+    const [py, pm] = referencia.split('-').map(Number);
+    if (py * 12 + pm >= hoje.year * 12 + hoje.month) return 'paga';
   }
 
   return diasParaVencimento(dia, hoje) < 0 ? 'vencida' : 'pendente';

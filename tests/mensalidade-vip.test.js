@@ -9,6 +9,19 @@ const {
 const { mensagemMensalidadeVip } = require('../agendamentos');
 const { readFileSync } = require('node:fs');
 
+test('Rebeca paga novembro dia 30 e só entra em cobrança em 30 de dezembro', () => {
+  const c = { tipo_cliente: 'vip', status_mensalidade: 'paga', data_pagamento_mensalidade: '2026-11-30', mensalidade_competencia_paga: '2026-11', data_vencimento_mensalidade: 30 };
+  for (const day of [1, 2, 26, 29]) assert.equal(mensalidadeEmCobranca(c, { year: 2026, month: 12, day }), false);
+  assert.equal(mensalidadeEmCobranca(c, { year: 2026, month: 12, day: 30 }), true);
+  assert.equal(statusMensalidadeEfetivo(c, { year: 2026, month: 12, day: 31 }), 'vencida');
+});
+
+test('competência antecipada quitada não é cobrada novamente na virada do ano', () => {
+  const c = { status_mensalidade: 'paga', data_pagamento_mensalidade: '2026-12-30', mensalidade_competencia_paga: '2027-01', data_vencimento_mensalidade: 1 };
+  assert.equal(statusMensalidadeEfetivo(c, { year: 2027, month: 1, day: 2 }), 'paga');
+  assert.equal(statusMensalidadeEfetivo(c, { year: 2027, month: 2, day: 2 }), 'vencida');
+});
+
 test('cobra durante os dois dias posteriores ao vencimento com PAGAR e SAIR', () => {
   for (const atraso of [-1, -2]) {
     const mensagem = mensagemMensalidadeVip({ nome: 'Cliente', data_vencimento_mensalidade: 12 }, atraso, 50, Math.abs(atraso));

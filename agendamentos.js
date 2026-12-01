@@ -207,6 +207,15 @@ async function jobAvisoVip() {
       continue;
     }
     try {
+      // O pagamento ou o vencimento podem mudar desde a leitura inicial.
+      // Não envia uma cobrança calculada sobre um cadastro desatualizado.
+      const atualizado = (await doc.ref.get()).data();
+      if (!atualizado || atualizado.ativo === false || getTipoCliente(atualizado) === 'free'
+        || statusMensalidadeEfetivo(atualizado) === 'paga'
+        || Number(atualizado.data_vencimento_mensalidade) !== diaVenc) {
+        await avisoRef.delete();
+        continue;
+      }
       await sendText(phone, mensagemMensalidadeVip(c, diffDias, valor, numeroAviso), true);
       await avisoRef.update({ status: 'enviado', enviado_em: new Date(), formato: 'ciclo_v2', numero_aviso: numeroAviso });
       logger.info(`[agend] Aviso VIP (${numeroAviso || diffDias}) → ${c.nome}`);
