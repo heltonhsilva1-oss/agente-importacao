@@ -403,6 +403,9 @@ test('cada nota mantém sua cotação mesmo recebendo fotos durante a pergunta',
   await esperar(() => perguntando(t) === 1);
   await texto(t, 'ATN');
   await foto(t, 2);
+  await esperar(() => cliente(t.enviados).at(-1)?.includes('nota anterior'));
+  assert.match(cliente(t.enviados).at(-1), /cotação.*nota 1 da loja ATN/i);
+  assert.equal(t.rascunhos.length, 0);
   await texto(t, '5.1234');
   await esperar(() => perguntando(t) === 2);
   await texto(t, 'ATN');

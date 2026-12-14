@@ -547,6 +547,18 @@ async function aplicarLeitura(phone, n, leitura) {
   nota.vendedor = String(leitura?.vendedor || '').trim();
   leituras.set(chaveLeitura(phone, n), leitura);
   nota.fase = 'aguardando_info';
+  // A confirmação de novas fotos pode ter encoberto a pergunta anterior.
+  // Repita uma única vez por lote, mantendo a nota e a etapa originais.
+  if (dados.perguntando != null && !dados.pendentes.some(p => p.fase === 'lendo')) {
+    const atual = dados.pendentes.find(p => p.n === dados.perguntando);
+    if (atual) {
+      await setConversa(phone, { estado: 'flow1_notas', dados });
+      const lembrete = 'Para continuar, falta responder sobre a nota anterior.\n' + perguntaFaltante(atual, true);
+      await sendText(phone, lembrete, true);
+      appendHistorico(phone, 'assistant', lembrete);
+      return;
+    }
+  }
   await avancar(phone, dados);
 }
 
