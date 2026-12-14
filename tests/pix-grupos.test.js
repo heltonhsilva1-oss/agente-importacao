@@ -30,6 +30,7 @@ function banco(dados) {
       const result = await fn({
         get: async r => r.query ? { docs: [...docs.entries()].filter(([key, d]) => key.startsWith(`${r.query}/`) && d.id === r.id).map(([key]) => snapshot(key)) } : snapshot(r.path),
         set: (r, d) => writes.push(() => docs.set(r.path, d)),
+        delete: r => writes.push(() => docs.delete(r.path)),
         update: (r, d) => writes.push(() => docs.set(r.path, { ...docs.get(r.path), ...d })),
       });
       writes.forEach(write => write());
@@ -38,6 +39,22 @@ function banco(dados) {
   };
   return db;
 }
+
+test('Pix creditado antes da edição abate uma única vez e deixa só o complemento', async () => {
+  const ref = { path: 'cobrancas_pix/antigo', id: 'antigo' };
+  const db = banco({
+    'pedidos/616': pedido(616, { total_travessia_brl: 29.97 }),
+    'cobrancas_pix/616_travessia': { grupo_id: ref.id },
+    [ref.path]: { ...selecionarGrupo([pedido(616, { total_travessia_brl: 19.98 })], [616], '1'),
+      status: 'pendente', provider_order_id: 'order1' },
+  });
+  assert.equal((await confirmarGrupo(ref, db)).parcial, true);
+  assert.equal((await confirmarGrupo(ref, db)).duplicate, true);
+  const p = db.docs.get('pedidos/616');
+  assert.equal(p.travessia_parcial_brl, 19.98);
+  assert.equal(selecionarGrupo([p], [616], '1').valor, 9.99);
+  assert.equal(db.docs.has('cobrancas_pix/616_travessia'), false);
+});
 
 test('agrupa seis pedidos, soma centavos e separa clientes, viagens e etapas', () => {
   const pedidos = Array.from({ length: 6 }, (_, i) => pedido(i + 1));

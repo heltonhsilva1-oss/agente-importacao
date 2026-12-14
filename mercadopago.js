@@ -331,6 +331,32 @@ async function createPixCharge({ pedido, cobranca, email, grupo }) {
   }
 }
 
+async function substituirTravessia(chargeRef, charge, order) {
+  if (charge.tipo !== 'travessia' || charge.status !== 'pendente' || !charge.itens?.length ||
+      !['action_required', 'created'].includes(order.status) || !isValidEmail(charge.email_pagador)) return;
+  const ids = charge.itens.map(i => i.pedido_id);
+  const encontrados = await Promise.all(ids.map(findPedido));
+  const locks = await Promise.all(ids.map(id => getFirestore().collection('cobrancas_pix').doc(id + '_travessia').get()));
+  if (locks.some(l => l.data()?.grupo_id !== chargeRef.id)) return;
+  const valores = encontrados.map(p => {
+    if (!p || String(p.data.cliente_id) !== String(charge.cliente_id) ||
+        String(p.data.viagem_id) !== String(charge.viagem_id)) return null;
+    const atual = getCobrancaPendente(p.data);
+    return atual?.tipo === 'travessia' ? Math.round(atual.valor * 100) : null;
+  });
+  if (!valores.every(v => Number.isSafeInteger(v) && v > 0) ||
+      valores.every((v, i) => v === Math.round(charge.itens[i].valor * 100))) return;
+  const path = '/v1/orders/' + encodeURIComponent(order.id);
+  const cancelKey = crypto.createHash('sha256').update('cancel-' + chargeRef.id).digest('hex').slice(0, 32);
+  await mercadoPagoRequest('post', path + '/cancel', {}, { idempotencyKey: cancelKey });
+  const final = await mercadoPagoRequest('get', path);
+  if (final.status !== 'canceled' || final.id !== order.id) throw new Error('cancelamento_pix_nao_confirmado');
+  await encerrarGrupo(chargeRef, 'canceled');
+  const grupo = { encontrados, ids, clienteId: charge.cliente_id, tipoEsperado: 'travessia', viagemEsperada: charge.viagem_id };
+  await createPixCharge({ grupo, email: charge.email_pagador });
+  return { replaced: true };
+}
+
 async function processOrderWebhook(orderId) {
   const order = await mercadoPagoRequest('get', `/v1/orders/${encodeURIComponent(orderId)}`);
   const externalReference = String(order?.external_reference || '');
@@ -355,6 +381,8 @@ async function processOrderWebhook(orderId) {
   }, { merge: true });
 
   if (order.status !== 'processed' || order.status_detail !== 'accredited') {
+    const troca = await substituirTravessia(chargeRef, charge, order);
+    if (troca) return troca;
     if (['canceled', 'expired'].includes(order.status) && charge.status !== 'pago') {
       if (charge.itens?.length) await encerrarGrupo(chargeRef, order.status);
       else await chargeRef.update({ status: order.status });
@@ -408,7 +436,19 @@ async function processOrderWebhook(orderId) {
 
   if (charge.status === 'pago') return { paid: true, duplicate: true };
 
-  if (Array.isArray(charge.itens) && charge.itens.length) return confirmarGrupo(chargeRef);
+  if (Array.isArray(charge.itens) && charge.itens.length) {
+    const result = await confirmarGrupo(chargeRef);
+    if (!result.parcial) return result;
+    const id = charge.itens[0].pedido_id;
+    const encontrado = await findPedido(id);
+    if (encontrado && isValidEmail(charge.email_pagador)) {
+      await createPixCharge({ email: charge.email_pagador, grupo: {
+        encontrados: [encontrado], ids: [id], clienteId: charge.cliente_id,
+        tipoEsperado: 'travessia', viagemEsperada: charge.viagem_id,
+      } });
+    }
+    return { replaced: true };
+  }
 
   const result = await confirmarPagamentoPedido(charge.pedido_id, charge.tipo);
   if (!result.ok) throw new Error(`Falha ao confirmar pedido: ${result.motivo}`);
@@ -428,7 +468,12 @@ async function refreshPendingCharge(chargeSnap, { processOrder = processOrderWeb
   if (charge.status !== 'pendente' || !charge.provider_order_id) return chargeSnap;
 
   try {
-    await processOrder(charge.provider_order_id);
+    const result = await processOrder(charge.provider_order_id);
+    if (result?.replaced) {
+      const col = getFirestore().collection('cobrancas_pix');
+      const lock = await col.doc(charge.itens[0].pedido_id + '_travessia').get();
+      if (lock.data()?.grupo_id) return col.doc(lock.data().grupo_id).get();
+    }
   } catch (error) {
     // A consulta do portal continua respondendo com o último estado salvo.
     // O próximo polling tenta novamente sem derrubar a tela do cliente.

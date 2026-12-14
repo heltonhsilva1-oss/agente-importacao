@@ -28,13 +28,16 @@ function selecionarGrupo(pedidos, ids, clienteId, cliente = null) {
     itens: detalhes, valor: detalhes.reduce((s, p) => s + Math.round(p.valor * 100), 0) / 100 };
 }
 
-async function reservarGrupo({ encontrados, ids, clienteId, email, db = getFirestore() }) {
+async function reservarGrupo({ encontrados, ids, clienteId, email, tipoEsperado, viagemEsperada, db = getFirestore() }) {
   const clienteQuery = db.collection('clientes').where('id', '==', Number(clienteId)).limit(1);
   const clienteSnap = typeof clienteQuery.get === 'function' ? await clienteQuery.get() : { empty: true, docs: [] };
   const cliente = clienteSnap.empty ? null : clienteSnap.docs[0].data();
   return db.runTransaction(async tx => {
     const snapshots = await Promise.all(encontrados.map(p => tx.get(p.ref)));
     const grupo = selecionarGrupo(snapshots.filter(s => s.exists).map(s => s.data()), ids, clienteId, cliente);
+    if (tipoEsperado && (grupo.tipo !== tipoEsperado || grupo.viagem_id !== String(viagemEsperada))) {
+      throw new Error('payment_group_changed');
+    }
     if (grupo.valor < 0.01) throw new Error('no_pending_charge');
     const locks = grupo.itens.map(p => db.collection('cobrancas_pix').doc(`${p.pedido_id}_${grupo.tipo}`));
     const existentes = await Promise.all(locks.map(ref => tx.get(ref)));
@@ -68,6 +71,27 @@ async function confirmarGrupo(chargeRef, db = getFirestore()) {
     if (charge.status === 'pago') return { paid: true, duplicate: true };
     const encontrados = await Promise.all(charge.itens.map(item => tx.get(db.collection('pedidos').where('id', '==', item.pedido_id).limit(1))));
     const viagem = await tx.get(db.collection('viagens').doc(charge.viagem_id));
+    // Um Pix já creditado antes da edição abate o saldo uma única vez.
+    if (charge.tipo === 'travessia' && charge.itens.length === 1) {
+      const item = charge.itens[0];
+      const doc = encontrados[0].docs[0];
+      const pedido = doc?.data();
+      const atual = pedido && getCobrancaPendente(pedido);
+      const pago = Math.round(item.valor * 100);
+      if (atual?.tipo === 'travessia' && String(pedido.cliente_id) === charge.cliente_id &&
+          String(pedido.viagem_id) === charge.viagem_id && pago > 0 && pago === Math.round(charge.valor * 100) &&
+          pago < Math.round(atual.valor * 100) && !Number(item.credito_aplicado)) {
+        const lock = await tx.get(db.collection('cobrancas_pix').doc(item.pedido_id + '_travessia'));
+        if (lock.data()?.grupo_id !== chargeRef.id) throw new Error('active_payment_conflict');
+        tx.update(doc.ref, {
+          travessia_parcial_brl: (Math.round((pedido.travessia_parcial_brl || 0) * 100) + pago) / 100,
+          pix_travessia_parciais: FieldValue.arrayUnion({ cobranca_id: chargeRef.id, valor: item.valor, provider_order_id: charge.provider_order_id }),
+        });
+        tx.update(chargeRef, { status: 'pago', parcial: true, pago_em: Timestamp.now(), atualizado_em: Timestamp.now() });
+        tx.delete(lock.ref);
+        return { parcial: true };
+      }
+    }
     const resultados = charge.itens.map((item, i) => {
       const snap = encontrados[i].docs[0];
       if (!snap) throw new Error('order_not_found');

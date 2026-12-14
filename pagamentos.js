@@ -49,7 +49,7 @@ function getCobrancaPendente(pedidoOriginal, cliente = null) {
   ) {
     return {
       tipo: 'travessia',
-      valor: Number(pedido.total_travessia_brl) || 0,
+      valor: Math.max(0, arredondarCentavos((Number(pedido.total_travessia_brl) || 0) - (Number(pedido.travessia_parcial_brl) || 0))),
       proximoStatus: 'em_transito',
       campoPagamento: 'pagamento_travessia',
     };
