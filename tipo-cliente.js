@@ -105,10 +105,25 @@ async function aplicarConversao(db, docRef, cliente, opcoes, extras = {}) {
 // inadimplência, saiu ou Free): reinclui no grupo e só então volta a VIP.
 // Retorna true se reincluiu; se a reinclusão falhar o cliente continua Free e o
 // erro sobe para o chamador avisar o operador.
-async function reincluirVipPago({ db, clienteRef, cliente, phone, adicionarAoGrupo, extras = {} }) {
+async function reincluirVipPago({ db, clienteRef, cliente, phone, adicionarAoGrupo, extras = {},
+  buscarGrupo = require('./uazapi').getGroupParticipants }) {
   const deveReincluir = cliente?.status_vip === 'removido_inadimplencia' || getTipoCliente(cliente) === 'free';
-  if (!deveReincluir || !phone) return false;
-  await adicionarAoGrupo(grupoVipJid(), 'add', [phone]);
+  if (!deveReincluir) return false;
+  const numeros = variantesTelefone(phone || cliente.telefone);
+  if (!numeros.length) throw new Error('Telefone inválido para reinclusão VIP');
+  const jid = grupoVipJid();
+  const presente = async () => {
+    const grupo = await buscarGrupo(jid);
+    const { telefones } = extrairTelefonesParticipantes(grupo.participantes);
+    return numeros.some(numero => telefones.has(chaveTelefone(numero)));
+  };
+  let confirmado = await presente();
+  for (const numero of [...numeros].reverse()) {
+    if (confirmado) break;
+    await adicionarAoGrupo(jid, 'add', [numero]);
+    confirmado = await presente();
+  }
+  if (!confirmado) throw new Error('Entrada no grupo VIP não confirmada pela lista de participantes');
   await aplicarConversao(db, clienteRef, cliente, {
     para: 'vip', motivo: 'pagamento_mensalidade_reinclusao', origem: 'mercadopago.mensalidade_vip',
   }, extras);

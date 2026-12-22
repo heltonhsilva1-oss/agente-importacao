@@ -198,6 +198,7 @@ test('pagamento com reinclusão no grupo volta o cliente para VIP ativo', async 
   const ok = await reincluirVipPago({
     db, clienteRef: db.collection('clientes').doc('x'), cliente: db.docs.get('clientes/x'),
     phone: '5511911112222', adicionarAoGrupo: async (...a) => chamadas.push(a),
+    buscarGrupo: async () => ({ participantes: chamadas.length ? ['5511911112222'] : [] }),
   });
   assert.equal(ok, true);
   assert.equal(chamadas[0][1], 'add');
@@ -207,9 +208,20 @@ test('pagamento com reinclusão no grupo volta o cliente para VIP ativo', async 
   const db2 = criarBanco({ 'clientes/y': { id: 10, tipo_cliente: 'free', status_vip: 'removido_inadimplencia' } });
   await assert.rejects(reincluirVipPago({
     db: db2, clienteRef: db2.collection('clientes').doc('y'), cliente: db2.docs.get('clientes/y'),
-    phone: '55119', adicionarAoGrupo: async () => { throw new Error('uazapi fora'); },
+    phone: '5511911112222', buscarGrupo: async () => ({ participantes: [] }),
+    adicionarAoGrupo: async () => { throw new Error('uazapi fora'); },
   }));
   assert.equal(db2.docs.get('clientes/y').tipo_cliente, 'free');
+});
+
+test('VIP exige presença real mesmo com resposta positiva e tenta as duas grafias', async () => {
+  const tentativas = [];
+  await assert.rejects(reincluirVipPago({
+    cliente: { tipo_cliente: 'free' }, phone: '5561999991234',
+    buscarGrupo: async () => ({ participantes: [] }),
+    adicionarAoGrupo: async (_, __, [numero]) => { tentativas.push(numero); return { ok: true }; },
+  }), /não confirmada/);
+  assert.deepEqual(tentativas, ['556199991234', '5561999991234']);
 });
 
 // ── aviso de viagem ──────────────────────────────────────────────────────────
