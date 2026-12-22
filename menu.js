@@ -1143,7 +1143,20 @@ async function handleMessage(phone, tipo, body, mediaUrl, mimeType, rawContent =
     && respostaVip === 'PAGAR';
   const pagamentoVipAntecipado = respostaVip === 'PAGAR'
     && mensalidadeDisponivelParaPagamento(clienteCadastrado);
-  if (mensalidadeEmCobranca(clienteCadastrado) || retornoVipRemovido || pagamentoVipAntecipado) {
+  let competenciaPendente;
+  if (retornoVipRemovido) {
+    const mes = require('./mensalidade').chaveDataSaoPaulo().slice(0, 7);
+    if (clienteCadastrado.mes_retomada_vip === mes) {
+      competenciaPendente = clienteCadastrado.removido_grupo_vip_competencia || undefined;
+    }
+  } else if (['PAGAR', 'SAIR'].includes(respostaVip) && getTipoCliente(clienteCadastrado) !== 'free'
+    && clienteCadastrado.data_vencimento_mensalidade) {
+    const { competenciaAnterior } = require('./ciclo-vip');
+    const { chaveDataSaoPaulo } = require('./mensalidade');
+    const db = require('firebase-admin/firestore').getFirestore();
+    competenciaPendente = await competenciaAnterior(db, String(clienteCadastrado.id), clienteCadastrado, chaveDataSaoPaulo()) || undefined;
+  }
+  if (mensalidadeEmCobranca(clienteCadastrado) || retornoVipRemovido || pagamentoVipAntecipado || competenciaPendente) {
     logger.info(`[menu] Bloqueado por mensalidade vencida: ${normalPhone}`);
     if (respostaVip === 'PAGAR' || respostaVip === '1') {
       const config = await getConfiguracoes();
@@ -1154,7 +1167,7 @@ async function handleMessage(phone, tipo, body, mediaUrl, mimeType, rawContent =
         const db = getFirestore();
         const clienteSnap = await db.collection('clientes').where('id', '==', Number(clienteCadastrado.id)).limit(1).get();
         if (clienteSnap.empty) throw new Error('vip_client_not_found');
-        const charge = await createVipPixCharge({ clienteDocId: clienteSnap.docs[0].id, cliente: clienteSnap.docs[0].data(), valor });
+        const charge = await createVipPixCharge({ clienteDocId: clienteSnap.docs[0].id, cliente: clienteSnap.docs[0].data(), valor, competencia: competenciaPendente });
         const linhas = [
           `Certo! Sua mensalidade VIP é de *${fmtCur(valor)}*.`,
           charge.qrCode ? `*Pix Copia e Cola:*\n${charge.qrCode}` : null,

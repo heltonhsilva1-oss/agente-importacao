@@ -1,6 +1,7 @@
 'use strict';
 // Cron jobs com node-cron
 
+const { competenciaAnterior, quitada, cadastrosPrincipais } = require('./ciclo-vip');
 const cron = require('node-cron');
 const { getFirestore } = require('firebase-admin/firestore');
 const { logger } = require('./logger');
@@ -150,7 +151,7 @@ function mensagemMensalidadeVip(c, diffDias, valor, numeroAviso = null) {
   if (diffDias === 3) return `Olá ${c.nome}! Sua mensalidade VIP vence em 3 dias${valorTexto}.\n\nResponda *PAGAR* para receber os dados de pagamento ou *SAIR* se não quiser continuar no grupo VIP.`;
   if (diffDias === 0) return `Olá ${c.nome}! Sua mensalidade VIP vence hoje${valorTexto}.\n\nResponda *PAGAR* para receber os dados de pagamento ou *SAIR* se não quiser continuar no grupo VIP.`;
   const vencimento = c.data_vencimento_mensalidade ? ` venceu no dia *${c.data_vencimento_mensalidade}*` : ' está vencida';
-  const ciclo = numeroAviso ? `\nEste é o aviso *${numeroAviso} de 2* do ciclo iniciado hoje.` : '';
+  const ciclo = numeroAviso ? `\nEste é o aviso *${numeroAviso} de 2* desta mensalidade.` : '';
   return `Olá ${c.nome}! Sua mensalidade VIP${vencimento}${valorTexto}.${ciclo}\n\nResponda *PAGAR* para regularizar ou *SAIR* se não quiser continuar no grupo VIP.`;
 }
 
@@ -163,20 +164,26 @@ async function jobAvisoVip() {
   ]);
   const valor = configSnap.exists ? configSnap.data().valorMensalidadeVIP : 0;
   const dataHoje = chaveDataSaoPaulo();
-  for (const doc of snap.docs) {
+  for (const doc of cadastrosPrincipais(snap.docs)) {
     const c = doc.data();
     // Free não tem mensalidade; removidos por inadimplência já viraram Free.
     if (c.ativo === false || getTipoCliente(c) === 'free' || c.status_vip === 'removido_inadimplencia' || statusMensalidadeEfetivo(c) === 'paga') continue;
     const diaVenc = parseInt(c.data_vencimento_mensalidade, 10);
     if (isNaN(diaVenc)) continue;
-    const diffDias = diasParaVencimento(diaVenc);
     const phone = clienteToWhatsapp(c);
     if (!phone) continue;
+    const anterior = await competenciaAnterior(db, doc.id, c, dataHoje);
+    const competencia = anterior || dataHoje.slice(0, 7);
+    const diffDias = anterior ? -1 : diasParaVencimento(diaVenc);
+    if (quitada(c, competencia)) continue;
+    if (diffDias <= 0 || diffDias === 3) {
+      const pix = await db.collection('cobrancas_pix').doc(vipChargeId(doc.id, competencia)).get();
+      if (pix.data()?.status === 'pago') continue;
+    }
 
     let numeroAviso = null;
     let cicloRef = null;
     if (diffDias < 0) {
-      const competencia = dataHoje.slice(0, 7);
       cicloRef = db.collection('ciclos_mensalidade_vip').doc(`${doc.id}_${competencia}`);
       numeroAviso = await db.runTransaction(async tx => {
         const cicloSnap = await tx.get(cicloRef);
@@ -193,7 +200,8 @@ async function jobAvisoVip() {
       });
       if (numeroAviso === null) continue;
       if (numeroAviso > 2) {
-        await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje });
+        await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje, competencia })
+          .catch(error => logger.error('[agend] Falha na remoção VIP ' + doc.id + ': ' + error.message));
         continue;
       }
     } else if (![3, 0].includes(diffDias)) continue;
@@ -211,18 +219,24 @@ async function jobAvisoVip() {
       // Não envia uma cobrança calculada sobre um cadastro desatualizado.
       const atualizado = (await doc.ref.get()).data();
       if (!atualizado || atualizado.ativo === false || getTipoCliente(atualizado) === 'free'
-        || statusMensalidadeEfetivo(atualizado) === 'paga'
+        || quitada(atualizado, competencia) || statusMensalidadeEfetivo(atualizado) === 'paga'
         || Number(atualizado.data_vencimento_mensalidade) !== diaVenc) {
         await avisoRef.delete();
         continue;
       }
-      await sendText(phone, mensagemMensalidadeVip(c, diffDias, valor, numeroAviso), true);
-      await avisoRef.update({ status: 'enviado', enviado_em: new Date(), formato: 'ciclo_v2', numero_aviso: numeroAviso });
+      const mensagem = mensagemMensalidadeVip(c, diffDias, valor, numeroAviso);
+      const referencia = competencia.split('-').reverse().join('/');
+      await sendText(phone, anterior ? 'Mensalidade VIP de ' + referencia + '\n' + mensagem : mensagem, true);
+      await avisoRef.update({ status: 'enviado', competencia, enviado_em: new Date(), formato: 'ciclo_v2', numero_aviso: numeroAviso });
       logger.info(`[agend] Aviso VIP (${numeroAviso || diffDias}) → ${c.nome}`);
 
       // Depois do segundo dia, consulta o Mercado Pago uma última vez antes de
       // retirar. Assim um webhook atrasado nunca causa remoção indevida.
-      if (numeroAviso === 2) await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje });
+      if (numeroAviso === 2) {
+        // Uma falha na remoção não desfaz o aviso já enviado.
+        await removerVipInadimplente({ db, doc, cliente: c, phone, dataHoje, competencia })
+          .catch(error => logger.error('[agend] Falha na remoção VIP ' + doc.id + ': ' + error.message));
+      }
     } catch (error) {
       await avisoRef.delete().catch(() => {});
       if (cicloRef && numeroAviso >= 1 && numeroAviso <= 2) {
@@ -271,16 +285,18 @@ async function jobCorrigirAvisosVipHoje() {
   return corrigidos;
 }
 
-async function removerVipInadimplente({ db, doc, cliente, phone, dataHoje }) {
+async function removerVipInadimplente({ db, doc, cliente, phone, dataHoje, competencia = dataHoje.slice(0, 7) }) {
   if (getTipoCliente(cliente) === 'free') return;
-  const competencia = dataHoje.slice(0, 7);
   const chargeRef = db.collection('cobrancas_pix').doc(vipChargeId(doc.id, competencia));
   const chargeSnap = await chargeRef.get();
   if (chargeSnap.exists && chargeSnap.data().provider_order_id) {
     await processOrderWebhook(chargeSnap.data().provider_order_id);
   }
   const [clienteAtual, chargeAtual] = await Promise.all([doc.ref.get(), chargeRef.get()]);
-  if (statusMensalidadeEfetivo(clienteAtual.data()) === 'paga' || chargeAtual.data()?.status === 'pago') return;
+  const atual = clienteAtual.data();
+  if (!atual || atual.ativo === false || getTipoCliente(atual) === 'free'
+    || clienteToWhatsapp(atual) !== phone || atual.data_vencimento_mensalidade !== cliente.data_vencimento_mensalidade
+    || quitada(atual, competencia) || statusMensalidadeEfetivo(atual) === 'paga' || chargeAtual.data()?.status === 'pago') return;
 
   const groupJid = grupoVipJid();
   if (!groupJid) {
@@ -294,7 +310,7 @@ async function removerVipInadimplente({ db, doc, cliente, phone, dataHoje }) {
     para: 'free', motivo: 'remocao_inadimplencia', origem: 'agendamentos.removerVipInadimplente',
   }, {
     status_vip: 'removido_inadimplencia', removido_grupo_vip_em: new Date(),
-    removido_grupo_vip_competencia: competencia,
+    removido_grupo_vip_competencia: competencia, mes_retomada_vip: dataHoje.slice(0, 7),
   });
   await db.collection('ciclos_mensalidade_vip').doc(`${doc.id}_${competencia}`).set({
     status: 'removido', removido_em: new Date(), atualizado_em: new Date(),
