@@ -357,6 +357,15 @@ async function substituirTravessia(chargeRef, charge, order) {
   return { replaced: true };
 }
 
+// A reserva da tentativa VIP serializa webhook e reconciliação por cobrança.
+async function avisarFalhaVip(ref, charge, phone, enviar = sendText) {
+  if (charge.vip_reinclusao_aviso_em) return;
+  const operador = process.env.OPERATOR_PHONE || '5511995715042';
+  await enviar(operador,
+    `⚠️ Pagamento VIP confirmado. Não consegui incluir ${charge.cliente_nome || 'cliente'} (${phone || 'telefone indisponível'}) no grupo VIP.\nVou verificar a entrada e tentar novamente a cada 5 minutos. Se você adicionar manualmente, paro ao confirmar a entrada.`, true);
+  await ref.update({ vip_reinclusao_aviso_em: Timestamp.now() });
+}
+
 async function processOrderWebhook(orderId) {
   const order = await mercadoPagoRequest('get', `/v1/orders/${encodeURIComponent(orderId)}`);
   const externalReference = String(order?.external_reference || '');
@@ -437,9 +446,10 @@ async function processOrderWebhook(orderId) {
         vip_reinclusao_ultimo_erro: String(error.message || error).slice(0, 400),
         atualizado_em: Timestamp.now(),
       }, { merge: true });
-      if (charge.vip_reinclusao_status !== 'pendente') {
-        await sendText(process.env.OPERATOR_PHONE || '5511995715042',
-          `Pagamento VIP de ${charge.cliente_nome} confirmado, mas a reinclusão no grupo falhou: ${error.message}. O bot continuará tentando automaticamente.`, true);
+      try {
+        await avisarFalhaVip(chargeRef, charge, phone);
+      } catch (avisoErro) {
+        logger.error('[mercadopago] Falha ao avisar operador sobre retorno VIP:', avisoErro.message);
       }
     }
     if (!jaEstavaPago && phone) await sendText(phone, `Pagamento da mensalidade VIP de *${charge.competencia}* confirmado automaticamente. Obrigado!`, true);
@@ -690,6 +700,7 @@ function setupMercadoPago(app) {
 }
 
 module.exports = {
+  avisarFalhaVip,
   setupMercadoPago,
   verifyWebhookSignature,
   verifyWebhookPathSecret,

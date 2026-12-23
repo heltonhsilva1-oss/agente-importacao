@@ -14,6 +14,7 @@ const {
   parseExternalReference,
   refreshPendingCharge,
   reconcilePendingPixCharges,
+  avisarFalhaVip,
   vipChargeId,
 } = require('../mercadopago');
 const { issuePortalSession, verifyPortalSession } = require('../portal-access');
@@ -102,6 +103,20 @@ test('continua reconhecendo external_reference do formato anterior', () => {
 test('gera uma cobrança VIP determinística por cliente e competência', () => {
   assert.equal(vipChargeId('cliente/38', '2026-10'), 'vip_cliente_38_2026-10');
   assert.equal(vipChargeId('cliente/38', '2026-11'), 'vip_cliente_38_2026-11');
+});
+
+test('avisa só o operador na primeira falha VIP, sem convite e sem repetir', async () => {
+  const charge = { cliente_nome: 'Teste', vip_reinclusao_status: 'pendente' };
+  const ref = { update: async campos => Object.assign(charge, campos) };
+  const msgs = [];
+  const enviar = async (...args) => msgs.push(args);
+  await avisarFalhaVip(ref, charge, '5511999992222', enviar);
+  await avisarFalhaVip(ref, { ...charge }, '5511999992222', enviar);
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0][0], process.env.OPERATOR_PHONE || '5511995715042');
+  assert.equal(msgs[0][2], true);
+  assert.match(msgs[0][1], /Pagamento VIP confirmado.*Teste.*5511999992222/);
+  assert.doesNotMatch(msgs[0][1], /https?:|chat\.whatsapp/i);
 });
 
 test('reinclusão VIP espera cinco minutos sem atrasar outros Pix', async () => {

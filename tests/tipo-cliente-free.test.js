@@ -214,6 +214,17 @@ test('pagamento com reinclusão no grupo volta o cliente para VIP ativo', async 
   assert.equal(db2.docs.get('clientes/y').tipo_cliente, 'free');
 });
 
+test('entrada manual encerra a reinclusão sem enviar outro add', async () => {
+  const cliente = { id: 9, nome: 'Teste', tipo_cliente: 'free', status_vip: 'removido_inadimplencia' };
+  const db = criarBanco({ 'clientes/x': cliente });
+  await reincluirVipPago({
+    db, clienteRef: db.collection('clientes').doc('x'), cliente, phone: '5561999991234',
+    buscarGrupo: async () => ({ participantes: ['556199991234'] }),
+    adicionarAoGrupo: async () => assert.fail('já está no grupo'),
+  });
+  assert.equal(db.docs.get('clientes/x').status_vip, 'ativo');
+});
+
 test('VIP exige presença real mesmo com resposta positiva e tenta as duas grafias', async () => {
   const tentativas = [];
   await assert.rejects(reincluirVipPago({
