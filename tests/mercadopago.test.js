@@ -104,6 +104,19 @@ test('gera uma cobrança VIP determinística por cliente e competência', () => 
   assert.equal(vipChargeId('cliente/38', '2026-11'), 'vip_cliente_38_2026-11');
 });
 
+test('reinclusão VIP espera cinco minutos sem atrasar outros Pix', async () => {
+  const chamadas = [];
+  const loadPending = async () => [
+    { provider_order_id: 'vip', vip_reinclusao_status: 'pendente',
+      vip_reinclusao_proxima_em: { seconds: 300 } },
+    { provider_order_id: 'pix' },
+  ];
+  for (const now of [60000, 299999, 300000]) {
+    await reconcilePendingPixCharges({ now, loadPending, processOrder: async id => chamadas.push(id) });
+  }
+  assert.deepEqual(chamadas, ['pix', 'pix', 'vip', 'pix']);
+});
+
 test('pagamento VIP já confirmado continua tentando a reinclusão pendente', () => {
   const source = readFileSync(require.resolve('../mercadopago'), 'utf8');
   const blocoVip = source.indexOf("if (charge.tipo === 'mensalidade_vip')");

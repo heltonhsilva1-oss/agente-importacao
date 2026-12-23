@@ -393,19 +393,30 @@ async function processOrderWebhook(orderId) {
     const jaEstavaPago = charge.status === 'pago';
     const paidDate = chaveDataSaoPaulo();
     const clienteRef = getFirestore().collection('clientes').doc(String(charge.cliente_doc_id));
-    await getFirestore().runTransaction(async tx => {
-      const freshCharge = await tx.get(chargeRef);
-      if (freshCharge.data()?.status === 'pago') return;
+    const tentarAgora = await getFirestore().runTransaction(async tx => {
+      const atual = (await tx.get(chargeRef)).data();
+      const agora = Date.now();
+      const proxima = Timestamp.fromMillis(agora + 5 * 60 * 1000);
+      // Reserva compartilhada pelo webhook e pela reconciliação, inclusive após reinício.
+      if (atual?.status === 'pago') {
+        if (atual.vip_reinclusao_status !== 'pendente' ||
+            timestampMillis(atual.vip_reinclusao_proxima_em) > agora) return false;
+        tx.update(chargeRef, { vip_reinclusao_proxima_em: proxima });
+        return true;
+      }
       tx.set(chargeRef, {
         status: 'pago', pago_em: Timestamp.now(), atualizado_em: Timestamp.now(),
         vip_reinclusao_status: 'pendente',
+        vip_reinclusao_proxima_em: proxima,
       }, { merge: true });
       tx.set(clienteRef, {
         status_mensalidade: 'paga', data_pagamento_mensalidade: paidDate,
         mensalidade_competencia_paga: charge.competencia, mensalidade_charge_id: chargeRef.id,
         atualizado_em: FieldValue.serverTimestamp(),
       }, { merge: true });
+      return true;
     });
+    if (!tentarAgora) return { paid: true, tipo: 'mensalidade_vip', duplicate: true };
     const phone = String(charge.cliente_phone || '').replace(/\D/g, '');
     try {
       const { updateGroupParticipants } = require('./uazapi');
@@ -416,6 +427,7 @@ async function processOrderWebhook(orderId) {
       });
       await chargeRef.set({
         vip_reinclusao_status: 'concluida', vip_reincluido_em: Timestamp.now(),
+        vip_reinclusao_proxima_em: FieldValue.delete(),
         vip_reinclusao_ultimo_erro: FieldValue.delete(), atualizado_em: Timestamp.now(),
       }, { merge: true });
     } catch (error) {
@@ -502,6 +514,7 @@ async function reconcilePendingPixCharges({ loadPending, processOrder = processO
   for (const charge of charges) {
     const expiresAt = timestampMillis(charge.expira_em);
     const retryVip = charge.vip_reinclusao_status === 'pendente';
+    if (retryVip && timestampMillis(charge.vip_reinclusao_proxima_em) > now) continue;
     if (!charge.provider_order_id || (!retryVip && !charge.itens?.length && expiresAt && expiresAt <= now)) continue;
     checked += 1;
     try {
